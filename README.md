@@ -64,7 +64,7 @@ python tools/fan_decode.py 0x1000A26CC1067B5C9750C056C2D745272E6822B0C554D85A
    ```
    https://espressif.github.io/arduino-esp32/package_esp32_index.json
    ```
-2. **Tools → Board → Boards Manager**, search **esp32**, install **"esp32 by Espressif Systems" version 3.3.x** (tested with **3.3.11**).
+2. **Tools → Board → Boards Manager**, search **esp32**, install **"esp32 by Espressif Systems" version 3.3.x** (tested with **3.3.11** and **3.3.13**).
    **Do not use 4.0.0-alpha** – it removes a library FanBridge needs (`mbedtls/aes.h: No such file or directory`). If the IDE offers to update the ESP32 package, decline.
 
 ### 2. Get the code
@@ -137,8 +137,8 @@ FanBridge sends a standard Wake-on-LAN "magic packet" over Wi-Fi, so the PC must
    - Windows: *Device Manager → your Ethernet adapter → Properties → Power Management*: tick **Allow this device to wake the computer** and **Only allow a magic packet**; on the *Advanced* tab set **Wake on Magic Packet = Enabled**.
    - Wake from full shutdown works best with **Fast Startup off** (*Control Panel → Power Options → Choose what the power buttons do*). Sleep and hibernate wake fine either way.
 2. **Find its MAC and IP:** run `ipconfig /all` and note the Ethernet adapter's **Physical Address** and **IPv4 Address**. Give the PC a **DHCP reservation** in your router so the IP never changes.
-3. **Let FanBridge ping it** (optional, for on/off status): Windows blocks ping by default. In an admin PowerShell run
-   `Enable-NetFirewallRule -Name FPS-ICMP4-ERQ-In`
+3. **Let FanBridge ping it** (optional, for on/off status): Windows blocks ping by default, and a PC that ignores pings looks switched off. Phone Wake-on-LAN apps often check another way, so one showing the PC as on doesn't mean ping works. In an admin PowerShell run (it allows ping only from your home network, on Private networks)
+   `New-NetFirewallRule -DisplayName "Allow ping from LAN (FanBridge)" -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -RemoteAddress LocalSubnet -Action Allow -Profile Private`
 4. On the web page, **Add a device → Type → PC (Wake-on-LAN)**, enter a name, the MAC and the IP (leave the IP blank to skip status checks), press **Add device**, then **Reboot now**.
 5. In Google Home the PC appears as a **plug/switch**: "Hey Google, turn on the gaming PC". It shows **on** while the PC answers pings.
 
@@ -207,7 +207,8 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | Blind card shows `Blind not found - out of range?` | Check the blind ID against the label; move the XIAO closer; press **Listen 20 s** to see whether the blind appears at all. Some blinds sleep – moving it with its own remote wakes it |
 | Blind shows `Connect failed` / `Subscribe failed` | Usually range; try again. Make sure the Tuiss app isn't connected to the blind at the same moment |
 | PC card says `Didn't wake - check its Wake-on-LAN settings` | Check the MAC is the **wired** adapter's; check the BIOS and adapter settings above; try waking from sleep first (simpler than from shutdown) |
-| PC is on but the card says `Off or asleep` | Ping is blocked: run the `Enable-NetFirewallRule` command above, and check the IP (`ipconfig`) |
+| PC is on but the card says `Off or asleep` | Ping is blocked by the PC's firewall: run the `New-NetFirewallRule` command above, and check the IP (`ipconfig`). A phone WoL app showing it as on doesn't prove ping works |
+| Fans and blinds stopped working after updating the ESP32 core, but Google Home and Wake-on-LAN still work (no `TX` or `Blind` lines; `WARNING: Bluetooth is not running`) | Core 3.3.12+ turns Bluetooth off after Google Home setup. Use the latest FanBridge, which keeps it on |
 | `TX … FAILED (rc=…)` | Bluetooth not ready – reboot; report the `rc` number |
 | `Guru Meditation Error` / reboot loop | Please open an issue with the full backtrace and the `ELF file SHA256` line |
 | `E (…) wifi:sta is connecting, return error` at boot | Harmless |

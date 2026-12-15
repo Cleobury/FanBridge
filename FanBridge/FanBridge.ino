@@ -457,6 +457,11 @@ static void setupMatter() {
       fans[i].begin(0, MatterFan::FAN_MODE_OFF, MatterFan::FAN_MODE_SEQ_OFF_LOW_MED_HIGH);
     }
   }
+#if defined(ESP_ARDUINO_VERSION_VAL) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 3, 12)
+  // From core 3.3.12 Matter shuts Bluetooth down (to reclaim its RAM) once the board is in Google Home,
+  // at every boot. Fans and blinds need it, so keep it running.
+  Matter.setBLEMemoryReleaseEnabled(false);
+#endif
   Matter.begin();
 }
 
@@ -561,7 +566,9 @@ static void pcApply(const pc::Result &r) {
       snprintf(s.msg, sizeof(s.msg), "Didn't wake - check its Wake-on-LAN settings");
       Serial.printf("PC [%s]: no reply %us after the magic packet\r\n", devs[i].name, PC_WAKE_SEC);
     } else if (s.misses >= 2 || !s.on) {  // two misses in a row before calling it off (one ping can get lost)
-      if (s.on) Serial.printf("PC [%s]: off or asleep\r\n", devs[i].name);
+      if (s.on || s.misses == 1)
+        Serial.printf("PC [%s]: no ping reply from %s - off/asleep, wrong IP, or ping blocked by its firewall\r\n", devs[i].name,
+                      pc::ipStr(devs[i].id).c_str());
       s.on = false;
       snprintf(s.msg, sizeof(s.msg), "Off or asleep");
     }
@@ -574,13 +581,15 @@ static void servicePcs() {
   if (pc::take(r)) pcApply(r);
   static uint32_t lastStart = 0;
   static int next = 0;
-  if (millis() - lastStart < 1000 || !numDevs || !wifiUp()) return;  // at most one new ping a second
+  if (millis() - lastStart < 1000 || !numDevs) return;  // at most one new ping a second
+  lastStart = millis();                                 // ...and look for due PCs at most once a second
   for (int n = 0; n < numDevs; n++) {
     int i = (next + n) % numDevs;
     if (!isPc(i) || !devs[i].id) continue;
     DevState &s = st[i];
     uint32_t every = s.wakeUntil ? 3000 : PC_PING_SEC * 1000UL;  // check often while it's waking up
     if (s.checkedAt && millis() - s.checkedAt < every) continue;
+    if (!wifiUp()) return;  // only asked when a ping is actually due
     if (pc::ping(i, devs[i].id)) {
       s.checkedAt = millis() | 1;
       lastStart = millis();
@@ -604,6 +613,12 @@ static void handleState() {
 #endif
   j += "},\"ip\":" + jsonStr(ipString().c_str());
   j += ",\"selftest\":" + String(selfTestOk ? "true" : "false");
+  char sys[200];
+  snprintf(sys, sizeof(sys),
+           ",\"core\":\"%d.%d.%d\",\"built\":\"" __DATE__ " " __TIME__ "\",\"heap\":%u,\"heapMin\":%u,\"psram\":%u,\"ble\":%s",
+           ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH, ESP.getFreeHeap(), ESP.getMinFreeHeap(),
+           ESP.getFreePsram(), ble_hs_synced() ? "true" : "false");
+  j += sys;
   j += ",\"rebootNeeded\":" + String(rebootNeeded ? "true" : "false");
   j += ",\"learning\":" + String(isLearning() ? "true" : "false");
   j += ",\"mcold\":" + String(MIREDS_COLD) + ",\"mwarm\":" + String(MIREDS_WARM);
@@ -914,7 +929,8 @@ void setup() {
   selfTestOk = selfTest();
   if (!ESP.getPsramSize())
     Serial.println("WARNING: PSRAM is off. Arduino IDE > Tools > PSRAM > OPI PSRAM, then upload again (needed for blinds).");
-  Serial.printf("\r\nFanBridge - encoder self-test: %s, %u device(s)\r\n", selfTestOk ? "PASS" : "FAIL", numDevs);
+  Serial.printf("\r\nFanBridge - encoder self-test: %s, %u device(s), ESP32 core %d.%d.%d\r\n", selfTestOk ? "PASS" : "FAIL", numDevs,
+                ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH);
 #if USE_MATTER
   setupMatter();
 #else
@@ -941,6 +957,8 @@ void loop() {
                   ESP.getMinFreeHeap(), ESP.getFreePsram(), tuiss::workerStackFree(),
                   tuiss::busyDevice() >= 0 ? ", blind busy" : "");
 #if USE_MATTER
+    if (Matter.isDeviceCommissioned() && !ble_hs_synced())
+      Serial.println("WARNING: Bluetooth is not running, so fans and blinds can't be controlled. Reboot; if it persists, report the core version.");
     if (!Matter.isDeviceCommissioned()) {
       Serial.println("Not in Google Home yet: Google Home app > + > Device > Matter-enabled device.");
       Serial.printf("Manual pairing code: %s\r\nQR code: %s\r\n", Matter.getManualPairingCode().c_str(),

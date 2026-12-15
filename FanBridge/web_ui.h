@@ -53,7 +53,7 @@ Cloned ID: use <b>Learn</b> below while pressing a button on the existing remote
 <label>MAC address of the PC's network adapter<input id="f_pmac" placeholder="AA:BB:CC:DD:EE:FF"></label>
 <label>IP address (to check if it's on, optional)<input id="f_pip" placeholder="192.168.1.20"></label>
 </div>
-<p class="mut">On the PC run <code>ipconfig /all</code>: use the <b>Physical Address</b> and <b>IPv4 Address</b> of the wired (Ethernet) adapter, and give the PC a DHCP reservation so its IP stays the same. Wake-on-LAN must be on in the BIOS and in the adapter's settings. Windows blocks ping by default: run <code>Enable-NetFirewallRule -Name FPS-ICMP4-ERQ-In</code> in an admin PowerShell so FanBridge can see when it's on.</p></div>
+<p class="mut">On the PC run <code>ipconfig /all</code>: use the <b>Physical Address</b> and <b>IPv4 Address</b> of the wired (Ethernet) adapter, and give the PC a DHCP reservation so its IP stays the same. Wake-on-LAN must be on in the BIOS and in the adapter's settings. Windows blocks ping by default, so FanBridge can't see when it's on: in an admin PowerShell run <code>New-NetFirewallRule -DisplayName "Allow ping from LAN (FanBridge)" -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -RemoteAddress LocalSubnet -Action Allow -Profile Private</code></p></div>
 <div class="row" style="margin-top:10px"><button class="pri" id="f_save">Add device</button><button id="f_cancel" hidden>Cancel</button></div>
 </div>
 
@@ -80,7 +80,7 @@ function render(){
  const fans=S.devices.filter(d=>d.kind==0);
  if(L.length)$('learned').innerHTML='<b>Fan remotes</b>'+L.map((l,i)=>`<div class="row" style="margin:6px 0"><span class="sp"><code>${hex(l.id)}</code> idx ${l.index} · ${esc(S.variants[l.variant])} · cmd 0x${l.cmd.toString(16)}</span>${fans.map(d=>`<button onclick="applyL(${i},${d.i})">Apply to ${esc(d.name)}</button>`).join('')}<button onclick="useL(${i})">Add as new</button></div>`).join('');
  $('blinds').innerHTML=S.blinds.length?'<p class="mut" style="margin-bottom:0"><b>Tuiss blinds in range</b> (find your label\'s ID in the data)</p>'+S.blinds.map(b=>`<div class="row mut" style="margin:6px 0"><span class="sp"><b>${esc(b.name||'?')}</b> · ${b.rssi} dBm · ${b.age}s ago<br><code>${esc(b.mfr)}</code></span><button onclick="useB('${esc(b.name)}')">Add blind</button></div>`).join(''):'';
- $('sys').innerHTML=`IP: <code>${esc(S.ip)}</code> · encoder self-test: ${S.selftest?'PASS':'<b class=warn>FAIL</b>'}`+(m.enabled&&!m.commissioned?`<br>Add to Google Home: + → Device → Matter-enabled device. Code <code>${esc(m.code)}</code> · <a href="${esc(m.qr)}" target="_blank">QR code</a>`:'');
+ $('sys').innerHTML=`IP: <code>${esc(S.ip)}</code> · encoder self-test: ${S.selftest?'PASS':'<b class=warn>FAIL</b>'}<br>ESP32 core ${esc(S.core)} · built ${esc(S.built)} · Bluetooth ${S.ble?'on':'<b class=warn>OFF</b>'}<br>Free memory ${Math.round(S.heap/1024)} KB (lowest ${Math.round(S.heapMin/1024)} KB) · PSRAM ${S.psram?Math.round(S.psram/1048576)+' MB free':'<b class=warn>off</b>'}`+(m.enabled&&!m.commissioned?`<br>Add to Google Home: + → Device → Matter-enabled device. Code <code>${esc(m.code)}</code> · <a href="${esc(m.qr)}" target="_blank">QR code</a>`:'');
 }
 function settings(d,extra){return `<details><summary>Settings</summary><div class="row" style="margin-top:8px">${extra}<span class="sp"></span><button onclick="edit(${d.i})">Edit</button><button class="bad" onclick="del(${d.i})">Delete</button></div>`}
 function fanCard(d){
