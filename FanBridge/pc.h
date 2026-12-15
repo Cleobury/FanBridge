@@ -47,12 +47,12 @@ inline bool wake(const uint8_t mac[6]) {
   uint8_t pkt[102];
   memset(pkt, 0xFF, 6);
   for (int k = 0; k < 16; k++) memcpy(pkt + 6 + k * 6, mac, 6);
-  uint32_t subnetBcast = info.ip.addr | ~info.netmask.addr;
+  const uint32_t dsts[2] = {0xFFFFFFFFUL, (uint32_t)(info.ip.addr | ~info.netmask.addr)};  // global + subnet broadcast
   WiFiUDP udp;
   if (!udp.begin(0)) return false;
   bool sent = false;
   for (int rep = 0; rep < 3; rep++) {
-    for (uint32_t dst : {0xFFFFFFFFu, subnetBcast}) {
+    for (uint32_t dst : dsts) {
       if (udp.beginPacket(IPAddress(dst), WOL_PORT)) {
         udp.write(pkt, sizeof(pkt));
         sent |= udp.endPacket() == 1;
