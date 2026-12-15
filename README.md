@@ -137,8 +137,8 @@ FanBridge sends a standard Wake-on-LAN "magic packet" over Wi-Fi, so the PC must
    - Windows: *Device Manager → your Ethernet adapter → Properties → Power Management*: tick **Allow this device to wake the computer** and **Only allow a magic packet**; on the *Advanced* tab set **Wake on Magic Packet = Enabled**.
    - Wake from full shutdown works best with **Fast Startup off** (*Control Panel → Power Options → Choose what the power buttons do*). Sleep and hibernate wake fine either way.
 2. **Find its MAC and IP:** run `ipconfig /all` and note the Ethernet adapter's **Physical Address** and **IPv4 Address**. Give the PC a **DHCP reservation** in your router so the IP never changes.
-3. **Let FanBridge ping it** (optional, for on/off status): Windows blocks ping by default. In an admin PowerShell run
-   `Enable-NetFirewallRule -Name FPS-ICMP4-ERQ-In`
+3. **Let FanBridge ping it** (optional, for on/off status): Windows blocks ping by default, and a PC that ignores pings looks switched off. Phone Wake-on-LAN apps often check another way, so one showing the PC as on doesn't mean ping works. In an admin PowerShell run (it allows ping only from your home network, on Private networks)
+   `New-NetFirewallRule -DisplayName "Allow ping from LAN (FanBridge)" -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -RemoteAddress LocalSubnet -Action Allow -Profile Private`
 4. On the web page, **Add a device → Type → PC (Wake-on-LAN)**, enter a name, the MAC and the IP (leave the IP blank to skip status checks), press **Add device**, then **Reboot now**.
 5. In Google Home the PC appears as a **plug/switch**: "Hey Google, turn on the gaming PC". It shows **on** while the PC answers pings.
 

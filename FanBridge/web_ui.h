@@ -53,7 +53,7 @@ Cloned ID: use <b>Learn</b> below while pressing a button on the existing remote
 <label>MAC address of the PC's network adapter<input id="f_pmac" placeholder="AA:BB:CC:DD:EE:FF"></label>
 <label>IP address (to check if it's on, optional)<input id="f_pip" placeholder="192.168.1.20"></label>
 </div>
-<p class="mut">On the PC run <code>ipconfig /all</code>: use the <b>Physical Address</b> and <b>IPv4 Address</b> of the wired (Ethernet) adapter, and give the PC a DHCP reservation so its IP stays the same. Wake-on-LAN must be on in the BIOS and in the adapter's settings. Windows blocks ping by default: run <code>Enable-NetFirewallRule -Name FPS-ICMP4-ERQ-In</code> in an admin PowerShell so FanBridge can see when it's on.</p></div>
+<p class="mut">On the PC run <code>ipconfig /all</code>: use the <b>Physical Address</b> and <b>IPv4 Address</b> of the wired (Ethernet) adapter, and give the PC a DHCP reservation so its IP stays the same. Wake-on-LAN must be on in the BIOS and in the adapter's settings. Windows blocks ping by default, so FanBridge can't see when it's on: in an admin PowerShell run <code>New-NetFirewallRule -DisplayName "Allow ping from LAN (FanBridge)" -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -RemoteAddress LocalSubnet -Action Allow -Profile Private</code></p></div>
 <div class="row" style="margin-top:10px"><button class="pri" id="f_save">Add device</button><button id="f_cancel" hidden>Cancel</button></div>
 </div>
 
