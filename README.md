@@ -64,7 +64,7 @@ python tools/fan_decode.py 0x1000A26CC1067B5C9750C056C2D745272E6822B0C554D85A
    ```
    https://espressif.github.io/arduino-esp32/package_esp32_index.json
    ```
-2. **Tools → Board → Boards Manager**, search **esp32**, install **"esp32 by Espressif Systems" version 3.3.x** (tested with **3.3.11** and newer 3.3.x).
+2. **Tools → Board → Boards Manager**, search **esp32**, install **"esp32 by Espressif Systems" version 3.3.x** (tested with **3.3.11** and **3.3.13**).
    **Do not use 4.0.0-alpha** – it removes a library FanBridge needs (`mbedtls/aes.h: No such file or directory`). If the IDE offers to update the ESP32 package, decline.
 
 ### 2. Get the code
