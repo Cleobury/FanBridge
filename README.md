@@ -1,13 +1,14 @@
 # FanBridge
 
-**Control Philips Bliss ceiling fans (and other "FanLamp Pro" fans) and Tuiss smart blinds from Google Home and a web page, using a £10 ESP32 board.**
+**Control Philips Bliss ceiling fans (and other "FanLamp Pro" fans), Tuiss smart blinds and wake your PCs from Google Home and a web page, using a £10 ESP32 board.**
 
 The Philips Bliss fan ceiling light (for example [8720169279087](https://www.lighting.philips.co.uk/consumer/p/fan-ceiling-lights-bliss-fan-ceiling-light-35-28-w/8720169279087)) ships with a 2.4 GHz remote. It isn't a proprietary radio or a Bluetooth connection: the remote **broadcasts Bluetooth LE advertisements** in the "FanLamp Pro" format used by many fan lights. FanBridge runs on a Seeed XIAO ESP32-S3, broadcasts the same packets, and makes your fans appear in **Google Home** (via Matter) and on a **web page** on your Wi-Fi.
 
 - Light on/off, brightness, warm/cool white
 - Fan off + speeds 1–6 (or 1–3), forward/reverse
 - **Tuiss SmartView blinds**: open / close / stop / set position, position and battery read-back
-- Up to 8 devices (fans and blinds) from one board
+- **PCs (Wake-on-LAN)**: "Hey Google, turn on the PC" sends a magic packet; FanBridge pings the PC so Google Home shows whether it's on
+- Up to 8 devices (fans, blinds and PCs) from one board
 - Clone your existing remote (no pairing) **or** pair FanBridge as a new remote
 - Your original remote and the FanLamp Pro app keep working
 
@@ -25,7 +26,8 @@ The Philips Bliss fan ceiling light (for example [8720169279087](https://www.lig
 | Multiple devices | ✅ verified |
 | Brightness / colour temperature | implemented; depends on your fan model |
 | Pairing a new random ID, "Learn" button, LampSmart Pro variants | implemented from the protocol; less tested |
-| Tuiss blinds (web page + Google Home) | **new, not yet tested on hardware** – protocol from TuissESP (verified there on a TS5001) |
+| Tuiss blinds (web page + Google Home) | ✅ verified |
+| PCs (Wake-on-LAN + ping status) | **new, not yet tested on hardware** |
 
 ---
 
@@ -127,6 +129,21 @@ Blinds need no pairing: FanBridge connects to each blind over Bluetooth whenever
 
 Blind positions are read back at boot and every 30 minutes (`BLIND_REFRESH_MIN`), so changes made with the Tuiss app or remote show up eventually; press **Refresh** on the card to read it straight away.
 
+### Adding a PC (Wake-on-LAN)
+FanBridge sends a standard Wake-on-LAN "magic packet" over Wi-Fi, so the PC must be on the **same network** and ideally **wired** (most Wi-Fi adapters can't wake a PC).
+
+1. **Turn on Wake-on-LAN on the PC:**
+   - BIOS/UEFI: enable *Wake on LAN* / *Power On By PCI-E* (ASUS: *Advanced → APM Configuration*), and disable *ErP Ready*/deep-sleep options that cut power to the network port.
+   - Windows: *Device Manager → your Ethernet adapter → Properties → Power Management*: tick **Allow this device to wake the computer** and **Only allow a magic packet**; on the *Advanced* tab set **Wake on Magic Packet = Enabled**.
+   - Wake from full shutdown works best with **Fast Startup off** (*Control Panel → Power Options → Choose what the power buttons do*). Sleep and hibernate wake fine either way.
+2. **Find its MAC and IP:** run `ipconfig /all` and note the Ethernet adapter's **Physical Address** and **IPv4 Address**. Give the PC a **DHCP reservation** in your router so the IP never changes.
+3. **Let FanBridge ping it** (optional, for on/off status): Windows blocks ping by default. In an admin PowerShell run
+   `Enable-NetFirewallRule -Name FPS-ICMP4-ERQ-In`
+4. On the web page, **Add a device → Type → PC (Wake-on-LAN)**, enter a name, the MAC and the IP (leave the IP blank to skip status checks), press **Add device**, then **Reboot now**.
+5. In Google Home the PC appears as a **plug/switch**: "Hey Google, turn on the gaming PC". It shows **on** while the PC answers pings.
+
+Turning the PC **off** from Google Home isn't possible with Wake-on-LAN alone: FanBridge flips it back to *on* while the PC is still answering. Shut down from Windows.
+
 ### Adding more fans
 1. Use **Learn → Add as new**, or fill in **Add a device** (blank ID = new random ID, then **Pair**).
 2. Press **Reboot now** when the banner asks – new devices only reach Google Home after a restart.
@@ -164,6 +181,8 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | `BURST_MS` | `800` | How long each command is broadcast |
 | `LEARN_MS` | `20000` | How long Learn listens |
 | `BLIND_REFRESH_MIN` | `30` | Re-read blind positions this often (minutes, 0 = off) |
+| `PC_PING_SEC` | `15` | Ping each PC this often to see whether it's on |
+| `PC_WAKE_SEC` | `180` | After a magic packet, how long to wait for the PC to answer |
 
 ### Limitations
 - **One-way radio.** The fan never reports its state. If you use the physical remote, the web page and Google Home won't know.
@@ -187,6 +206,8 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | `TX … sent` but the fan does nothing | Move the XIAO closer; check the device's ID/packet type (use Learn); try **Pair**; confirm with nRF Connect that FanBridge's packets appear |
 | Blind card shows `Blind not found - out of range?` | Check the blind ID against the label; move the XIAO closer; press **Listen 20 s** to see whether the blind appears at all. Some blinds sleep – moving it with its own remote wakes it |
 | Blind shows `Connect failed` / `Subscribe failed` | Usually range; try again. Make sure the Tuiss app isn't connected to the blind at the same moment |
+| PC card says `Didn't wake - check its Wake-on-LAN settings` | Check the MAC is the **wired** adapter's; check the BIOS and adapter settings above; try waking from sleep first (simpler than from shutdown) |
+| PC is on but the card says `Off or asleep` | Ping is blocked: run the `Enable-NetFirewallRule` command above, and check the IP (`ipconfig`) |
 | `TX … FAILED (rc=…)` | Bluetooth not ready – reboot; report the `rc` number |
 | `Guru Meditation Error` / reboot loop | Please open an issue with the full backtrace and the `ELF file SHA256` line |
 | `E (…) wifi:sta is connecting, return error` at boot | Harmless |
@@ -201,8 +222,8 @@ Tuiss blinds are different: each command is a short BLE **connection** – scan 
 
 ```
 Google Home ──Matter/Wi-Fi──┐                               ┌──BLE adverts─────> fans
-                             ├──> XIAO ESP32-S3 (FanBridge) ─┤
-Phone browser ──HTTP/Wi-Fi──┘                               └──BLE connections─> Tuiss blinds
+                             ├──> XIAO ESP32-S3 (FanBridge) ─┼──BLE connections─> Tuiss blinds
+Phone browser ──HTTP/Wi-Fi──┘                               └──Wi-Fi (WoL+ping)> PCs
 ```
 
 ## Repository layout
@@ -212,6 +233,7 @@ FanBridge/            Arduino sketch (open FanBridge.ino)
   FanBridge.ino       devices, Matter (Google Home), web API, radio queue
   fanlamp.h           packet encoder/decoder + self-test against real captures
   tuiss.h             Tuiss blind driver (BLE GATT client on the shared NimBLE stack)
+  pc.h                Wake-on-LAN magic packet + non-blocking ping
   web_ui.h            the web page
   types.h             shared structs
 tools/

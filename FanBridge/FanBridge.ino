@@ -1,8 +1,9 @@
-// FanBridge: control FanLamp-protocol ceiling fans/lights (e.g. Philips Bliss) and Tuiss SmartView blinds
-// from a web page and Google Home.
+// FanBridge: control FanLamp-protocol ceiling fans/lights (e.g. Philips Bliss), Tuiss SmartView blinds
+// and Wake-on-LAN PCs from a web page and Google Home.
 // Board: XIAO ESP32-S3, ESP32 Arduino core 3.3.x.
 //   Fans:   the ESP32 broadcasts the same BLE packets as the fans' remotes (fanlamp.h).
 //   Blinds: the ESP32 connects to each blind over BLE for every command (tuiss.h).
+//   PCs:    the ESP32 sends a Wake-on-LAN magic packet over Wi-Fi and pings the PC to see if it's awake (pc.h).
 //
 // USE_MATTER 1 -> each device appears in Google Home (Matter). Wi-Fi comes from Google Home setup.
 // USE_MATTER 0 -> web page + serial only. Set Wi-Fi from the Serial Monitor: wifi <ssid> <password>
@@ -14,6 +15,8 @@
 #define BURST_MS 800            // how long each fan command is broadcast
 #define LEARN_MS 20000          // how long "Learn" listens
 #define BLIND_REFRESH_MIN 30    // re-read blind positions this often (0 = only at boot / on request)
+#define PC_PING_SEC 15          // ping each PC this often to see whether it's awake
+#define PC_WAKE_SEC 180         // after a magic packet, wait this long for the PC to answer before giving up
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -22,6 +25,7 @@
 #include "esp_netif.h"
 #include "fanlamp.h"
 #include "tuiss.h"
+#include "pc.h"
 #include "types.h"
 #include "web_ui.h"
 #include "host/ble_hs.h"
@@ -56,6 +60,7 @@ static DevState defaultState() {
 }
 
 static bool isBlind(int i) { return i >= 0 && i < numDevs && devs[i].kind == KIND_BLIND; }
+static bool isPc(int i) { return i >= 0 && i < numDevs && devs[i].kind == KIND_PC; }
 
 static void saveDevices() {
   prefs.putUChar("ver", STORE_VERSION);
@@ -269,6 +274,10 @@ static void refreshAllBlinds() {
     if (isBlind(i)) blindRequest(i, tuiss::W_REFRESH);
 }
 
+// ---------------- PCs (Wake-on-LAN) ----------------
+volatile bool pcSyncPending[MAX_DEVICES];  // Google Home needs the PC's new awake/off state
+volatile bool pcWakePending[MAX_DEVICES];  // Google Home asked to wake it (sent from loop(), not the Matter task)
+
 // ---------------- Matter ----------------
 #if USE_MATTER
 uint8_t bootFlags[MAX_DEVICES];  // which endpoints exist (fixed until reboot)
@@ -333,6 +342,7 @@ BridgeFan fans[MAX_DEVICES];
 MatterColorTemperatureLight ctLights[MAX_DEVICES];
 MatterOnOffLight onoffLights[MAX_DEVICES];
 MatterWindowCovering covers[MAX_DEVICES];
+MatterOnOffPlugin plugs[MAX_DEVICES];  // PCs: Google Home shows them as a plug / switch
 
 // Update a fan attribute for Google without running any attribute callbacks.
 static void reportFanAttr(int i, uint32_t attr, uint8_t v) {
@@ -396,6 +406,25 @@ static void setupMatter() {
       });
       continue;
     }
+    if (devs[i].kind == KIND_PC) {
+      bootFlags[i] = 0;
+      plugs[i].begin(st[i].on);
+      plugs[i].onChangeOnOff([i](bool on) {
+        if (fromWeb) return true;
+        if (!matterLive(i, "PC", on)) return true;
+        if (on) {
+          pcWakePending[i] = true;
+        } else if (devs[i].id && st[i].on) {
+          // Wake-on-LAN can only wake a PC; report it as still on until the pings stop.
+          snprintf(st[i].msg, sizeof(st[i].msg), "Can't switch a PC off - shut it down in Windows");
+          pcSyncPending[i] = true;
+        } else {
+          st[i].on = false;  // no IP to check, so just follow Google Home
+        }
+        return true;
+      });
+      continue;
+    }
     uint8_t f = bootFlags[i] = devs[i].flags;
     if ((f & F_LIGHT) && (f & F_CT)) {
       MatterColorTemperatureLight &L = ctLights[i];
@@ -439,6 +468,11 @@ static void syncMatter(int i) {
     return;
   }
   fromWeb = true;
+  if (bootKind[i] == KIND_PC) {
+    plugs[i].setOnOff(st[i].on);
+    fromWeb = false;
+    return;
+  }
   uint8_t f = bootFlags[i];
   if ((f & F_LIGHT) && (f & F_CT)) {
     ctLights[i].setOnOff(st[i].on);
@@ -482,6 +516,80 @@ static String macStr(const uint8_t m[6]) {
   return b;
 }
 
+// ---------------- PCs: wake, ping results, ping scheduling ----------------
+static bool wifiUp() { return ipString() != "not connected"; }
+
+static void pcWake(int i) {
+  if (!isPc(i)) return;
+  DevState &s = st[i];
+  if (!pc::wake(devs[i].mac)) {
+    snprintf(s.msg, sizeof(s.msg), "Not sent: FanBridge isn't on Wi-Fi");
+    Serial.printf("PC [%s]: wake FAILED (no Wi-Fi)\r\n", devs[i].name);
+    return;
+  }
+  Serial.printf("PC [%s]: magic packet sent to %s\r\n", devs[i].name, macStr(devs[i].mac).c_str());
+  s.on = true;
+  if (devs[i].id) {
+    if (s.misses || !s.checkedAt) s.wakeUntil = millis() + PC_WAKE_SEC * 1000UL;  // not known to be awake: wait for it
+    s.checkedAt = 0;  // ping again soon
+    snprintf(s.msg, sizeof(s.msg), s.wakeUntil ? "Waking... (magic packet sent)" : "Awake (magic packet sent anyway)");
+  } else {
+    snprintf(s.msg, sizeof(s.msg), "Magic packet sent (no IP set, so not checked)");
+  }
+  pcSyncPending[i] = true;
+}
+
+static void pcApply(const pc::Result &r) {
+  int i = r.dev;
+  if (!isPc(i) || devs[i].id != r.ip) return;  // device deleted or edited while the ping ran
+  DevState &s = st[i];
+  bool was = s.on;
+  if (r.up) {
+    if (!s.on || s.wakeUntil || s.misses) Serial.printf("PC [%s]: awake (%lu ms)\r\n", devs[i].name, (unsigned long)r.ms);
+    s.on = true;
+    s.misses = 0;
+    s.wakeUntil = 0;
+    s.rtt = min<uint32_t>(r.ms, 65535);
+    snprintf(s.msg, sizeof(s.msg), "Awake (ping %u ms)", s.rtt);
+  } else {
+    if (s.misses < 255) s.misses++;
+    if (s.wakeUntil && (int32_t)(millis() - s.wakeUntil) < 0) {
+      snprintf(s.msg, sizeof(s.msg), "Waking... (no reply yet)");
+    } else if (s.wakeUntil) {
+      s.wakeUntil = 0;
+      s.on = false;
+      snprintf(s.msg, sizeof(s.msg), "Didn't wake - check its Wake-on-LAN settings");
+      Serial.printf("PC [%s]: no reply %us after the magic packet\r\n", devs[i].name, PC_WAKE_SEC);
+    } else if (s.misses >= 2 || !s.on) {  // two misses in a row before calling it off (one ping can get lost)
+      if (s.on) Serial.printf("PC [%s]: off or asleep\r\n", devs[i].name);
+      s.on = false;
+      snprintf(s.msg, sizeof(s.msg), "Off or asleep");
+    }
+  }
+  if (s.on != was) pcSyncPending[i] = true;
+}
+
+static void servicePcs() {
+  pc::Result r;
+  if (pc::take(r)) pcApply(r);
+  static uint32_t lastStart = 0;
+  static int next = 0;
+  if (millis() - lastStart < 1000 || !numDevs || !wifiUp()) return;  // at most one new ping a second
+  for (int n = 0; n < numDevs; n++) {
+    int i = (next + n) % numDevs;
+    if (!isPc(i) || !devs[i].id) continue;
+    DevState &s = st[i];
+    uint32_t every = s.wakeUntil ? 3000 : PC_PING_SEC * 1000UL;  // check often while it's waking up
+    if (s.checkedAt && millis() - s.checkedAt < every) continue;
+    if (pc::ping(i, devs[i].id)) {
+      s.checkedAt = millis() | 1;
+      lastStart = millis();
+      next = i + 1;
+    }
+    return;
+  }
+}
+
 static void handleState() {
   String j;
   j.reserve(4500);
@@ -507,17 +615,18 @@ static void handleState() {
   for (int i = 0; i < numDevs; i++) {
     const Device &d = devs[i];
     const DevState &s = st[i];
-    bool busy = tuiss::busyDevice() == i || tuiss::pending(i);
+    bool busy = d.kind == KIND_BLIND && (tuiss::busyDevice() == i || tuiss::pending(i));
     char b[560];
     snprintf(b, sizeof(b),
              "%s{\"i\":%d,\"kind\":%u,\"name\":%s,\"id\":%lu,\"index\":%u,\"variant\":%u,\"speeds\":%u,"
-             "\"light\":%s,\"ct\":%s,\"fan\":%s,\"model\":%u,\"mac\":\"%s\","
+             "\"light\":%s,\"ct\":%s,\"fan\":%s,\"model\":%u,\"mac\":\"%s\",\"ip\":\"%s\","
              "\"st\":{\"on\":%s,\"bri\":%u,\"mired\":%u,\"fan\":%u,\"dir\":%u,\"pos\":%d,\"target\":%d,\"bat\":%u,"
-             "\"busy\":%s,\"msg\":%s}}",
+             "\"busy\":%s,\"waking\":%s,\"msg\":%s}}",
              i ? "," : "", i, d.kind, jsonStr(d.name).c_str(), (unsigned long)d.id, d.index, d.variant, d.speeds,
              (d.flags & F_LIGHT) ? "true" : "false", (d.flags & F_CT) ? "true" : "false", (d.flags & F_FAN) ? "true" : "false",
-             d.model, macStr(d.mac).c_str(), s.on ? "true" : "false", s.bri, s.mired, s.fan, s.dir, s.pos, s.target, s.bat,
-             busy ? "true" : "false", jsonStr(s.msg).c_str());
+             d.model, macStr(d.mac).c_str(), d.kind == KIND_PC ? pc::ipStr(d.id).c_str() : "", s.on ? "true" : "false", s.bri,
+             s.mired, s.fan, s.dir, s.pos, s.target, s.bat, busy ? "true" : "false", s.wakeUntil ? "true" : "false",
+             jsonStr(s.msg).c_str());
     j += b;
   }
   j += "],\"learned\":[";
@@ -571,6 +680,13 @@ static void handleCmd() {
     syncMatter(i);
     return server.send(200, "text/plain", bleReady() ? "ok" : "queued (radio not ready)");
   }
+  if (isPc(i)) {
+    if (c == "wake") pcWake(i);
+    else if (c == "check") s.checkedAt = 0;
+    else return server.send(400, "text/plain", "Unknown PC command");
+    syncMatter(i);
+    return server.send(200, "text/plain", "ok");
+  }
   if (c == "light") {
     s.on = v;
     qLight(i, s.on);
@@ -604,7 +720,8 @@ static void handleCmd() {
 
 // Returns an error message, or nullptr if the form is valid.
 static const char *readDeviceForm(Device &d) {
-  d.kind = argInt("kind") == KIND_BLIND ? KIND_BLIND : KIND_FAN;
+  int kind = argInt("kind");
+  d.kind = kind == KIND_BLIND ? KIND_BLIND : kind == KIND_PC ? KIND_PC : KIND_FAN;
   String name = server.arg("name");
   int n = 0;
   for (size_t k = 0; k < name.length() && n < 22; k++) {
@@ -612,7 +729,14 @@ static const char *readDeviceForm(Device &d) {
     if (isalnum((unsigned char)ch) || ch == ' ' || ch == '-' || ch == '_' || ch == '\'') d.name[n++] = ch;
   }
   d.name[n] = 0;
-  if (!n) strcpy(d.name, d.kind == KIND_BLIND ? "Blind" : "Fan");
+  if (!n) strcpy(d.name, d.kind == KIND_BLIND ? "Blind" : d.kind == KIND_PC ? "PC" : "Fan");
+
+  if (d.kind == KIND_PC) {
+    if (!tuiss::parseMac(server.arg("mac").c_str(), d.mac)) return "PC MAC address must look like AA:BB:CC:DD:EE:FF";
+    if (!pc::parseIp(server.arg("ip").c_str(), d.id)) return "PC IP address must look like 192.168.1.20 (or leave it blank)";
+    d.flags = d.model = d.index = d.variant = d.speeds = 0;
+    return nullptr;
+  }
 
   if (d.kind == KIND_BLIND) {
     if (!tuiss::parseMac(server.arg("mac").c_str(), d.mac)) return "Blind ID must look like AA:BB:CC:DD:EE:FF (from the blind's label)";
@@ -653,6 +777,7 @@ static void handleAdd() {
   numDevs++;
   markChanged();
   if (d.kind == KIND_BLIND) blindRequest(numDevs - 1, tuiss::W_REFRESH);
+  if (d.kind == KIND_PC && !d.id) snprintf(st[numDevs - 1].msg, sizeof(st[0].msg), "No IP set, so awake/off isn't checked");
   server.send(200, "text/plain", "ok");
 }
 
@@ -663,6 +788,10 @@ static void handleEdit() {
   if (const char *err = readDeviceForm(d)) return server.send(400, "text/plain", err);
   bool matterChange = d.flags != devs[i].flags || d.kind != devs[i].kind;
   bool macChange = memcmp(d.mac, devs[i].mac, 6) != 0;
+  if (d.kind == KIND_PC && (d.id != devs[i].id || matterChange)) {  // new IP: forget the old status
+    st[i] = defaultState();
+    if (!d.id) snprintf(st[i].msg, sizeof(st[i].msg), "No IP set, so awake/off isn't checked");
+  }
   devs[i] = d;
   if (matterChange) markChanged();
   else saveDevices();
@@ -734,7 +863,10 @@ static void handleSerial() {
 #endif
     } else if (line == "list") {
       for (int i = 0; i < numDevs; i++) {
-        if (isBlind(i))
+        if (isPc(i))
+          Serial.printf("%d: %s PC mac=%s ip=%s %s\r\n", i, devs[i].name, macStr(devs[i].mac).c_str(),
+                        devs[i].id ? pc::ipStr(devs[i].id).c_str() : "-", st[i].on ? "awake" : "off");
+        else if (isBlind(i))
           Serial.printf("%d: %s blind %s id=%s pos=%d\r\n", i, devs[i].name, tuiss::MODELS[devs[i].model], macStr(devs[i].mac).c_str(),
                         st[i].pos);
         else
@@ -834,8 +966,17 @@ void loop() {
   handleSerial();
   handleButton();
   serviceRadio();
+  servicePcs();
 #if USE_MATTER
   for (int i = 0; i < bootCount; i++) {
+    if (pcWakePending[i]) {  // Google Home asked to wake a PC
+      pcWakePending[i] = false;
+      if (!rebootNeeded && bootKind[i] == KIND_PC) pcWake(i);
+    }
+    if (pcSyncPending[i]) {  // report a PC's awake/off state to Google
+      pcSyncPending[i] = false;
+      if (!rebootNeeded && bootKind[i] == KIND_PC) syncMatter(i);
+    }
     if (snapPending[i]) {  // snap Google's fan slider to the step actually sent
       snapPending[i] = false;
       if (!rebootNeeded && (bootFlags[i] & F_FAN)) syncMatterFan(i);
