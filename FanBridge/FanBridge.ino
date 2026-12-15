@@ -579,13 +579,15 @@ static void servicePcs() {
   if (pc::take(r)) pcApply(r);
   static uint32_t lastStart = 0;
   static int next = 0;
-  if (millis() - lastStart < 1000 || !numDevs || !wifiUp()) return;  // at most one new ping a second
+  if (millis() - lastStart < 1000 || !numDevs) return;  // at most one new ping a second
+  lastStart = millis();                                 // ...and look for due PCs at most once a second
   for (int n = 0; n < numDevs; n++) {
     int i = (next + n) % numDevs;
     if (!isPc(i) || !devs[i].id) continue;
     DevState &s = st[i];
     uint32_t every = s.wakeUntil ? 3000 : PC_PING_SEC * 1000UL;  // check often while it's waking up
     if (s.checkedAt && millis() - s.checkedAt < every) continue;
+    if (!wifiUp()) return;  // only asked when a ping is actually due
     if (pc::ping(i, devs[i].id)) {
       s.checkedAt = millis() | 1;
       lastStart = millis();
