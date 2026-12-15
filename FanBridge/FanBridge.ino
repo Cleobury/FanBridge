@@ -566,7 +566,9 @@ static void pcApply(const pc::Result &r) {
       snprintf(s.msg, sizeof(s.msg), "Didn't wake - check its Wake-on-LAN settings");
       Serial.printf("PC [%s]: no reply %us after the magic packet\r\n", devs[i].name, PC_WAKE_SEC);
     } else if (s.misses >= 2 || !s.on) {  // two misses in a row before calling it off (one ping can get lost)
-      if (s.on) Serial.printf("PC [%s]: off or asleep\r\n", devs[i].name);
+      if (s.on || s.misses == 1)
+        Serial.printf("PC [%s]: no ping reply from %s - off/asleep, wrong IP, or ping blocked by its firewall\r\n", devs[i].name,
+                      pc::ipStr(devs[i].id).c_str());
       s.on = false;
       snprintf(s.msg, sizeof(s.msg), "Off or asleep");
     }

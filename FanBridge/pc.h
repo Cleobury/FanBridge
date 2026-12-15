@@ -100,9 +100,9 @@ inline bool ping(int dev, uint32_t ip) {
   esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
   IP_SET_TYPE_VAL(cfg.target_addr, IPADDR_TYPE_V4);
   ip_2_ip4(&cfg.target_addr)->addr = ip;
-  cfg.count = 2;
-  cfg.interval_ms = 300;
-  cfg.timeout_ms = 800;
+  cfg.count = 3;
+  cfg.interval_ms = 500;
+  cfg.timeout_ms = 2000;  // ESP32 Wi-Fi power saving can delay replies by a few hundred ms
   esp_ping_callbacks_t cbs = {};
   cbs.on_ping_success = onReply_;
   cbs.on_ping_end = onEnd_;
