@@ -457,6 +457,11 @@ static void setupMatter() {
       fans[i].begin(0, MatterFan::FAN_MODE_OFF, MatterFan::FAN_MODE_SEQ_OFF_LOW_MED_HIGH);
     }
   }
+#if defined(ESP_ARDUINO_VERSION_VAL) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 3, 12)
+  // From core 3.3.12 Matter shuts Bluetooth down (to reclaim its RAM) once the board is in Google Home,
+  // at every boot. Fans and blinds need it, so keep it running.
+  Matter.setBLEMemoryReleaseEnabled(false);
+#endif
   Matter.begin();
 }
 
@@ -914,7 +919,8 @@ void setup() {
   selfTestOk = selfTest();
   if (!ESP.getPsramSize())
     Serial.println("WARNING: PSRAM is off. Arduino IDE > Tools > PSRAM > OPI PSRAM, then upload again (needed for blinds).");
-  Serial.printf("\r\nFanBridge - encoder self-test: %s, %u device(s)\r\n", selfTestOk ? "PASS" : "FAIL", numDevs);
+  Serial.printf("\r\nFanBridge - encoder self-test: %s, %u device(s), ESP32 core %d.%d.%d\r\n", selfTestOk ? "PASS" : "FAIL", numDevs,
+                ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH);
 #if USE_MATTER
   setupMatter();
 #else
@@ -941,6 +947,8 @@ void loop() {
                   ESP.getMinFreeHeap(), ESP.getFreePsram(), tuiss::workerStackFree(),
                   tuiss::busyDevice() >= 0 ? ", blind busy" : "");
 #if USE_MATTER
+    if (Matter.isDeviceCommissioned() && !ble_hs_synced())
+      Serial.println("WARNING: Bluetooth is not running, so fans and blinds can't be controlled. Reboot; if it persists, report the core version.");
     if (!Matter.isDeviceCommissioned()) {
       Serial.println("Not in Google Home yet: Google Home app > + > Device > Matter-enabled device.");
       Serial.printf("Manual pairing code: %s\r\nQR code: %s\r\n", Matter.getManualPairingCode().c_str(),
