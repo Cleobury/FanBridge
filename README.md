@@ -207,7 +207,7 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | Blind card shows `Blind not found - out of range?` | Check the blind ID against the label; move the XIAO closer; press **Listen 20 s** to see whether the blind appears at all. Some blinds sleep – moving it with its own remote wakes it |
 | Blind shows `Connect failed` / `Subscribe failed` | Usually range; try again. Make sure the Tuiss app isn't connected to the blind at the same moment |
 | PC card says `Didn't wake - check its Wake-on-LAN settings` | Check the MAC is the **wired** adapter's; check the BIOS and adapter settings above; try waking from sleep first (simpler than from shutdown) |
-| PC is on but the card says `Off or asleep` | Ping is blocked: run the `Enable-NetFirewallRule` command above, and check the IP (`ipconfig`) |
+| PC is on but the card says `Off or asleep` | Ping is blocked by the PC's firewall: run the `New-NetFirewallRule` command above, and check the IP (`ipconfig`). A phone WoL app showing it as on doesn't prove ping works |
 | Fans and blinds stopped working after updating the ESP32 core, but Google Home and Wake-on-LAN still work (no `TX` or `Blind` lines; `WARNING: Bluetooth is not running`) | Core 3.3.12+ turns Bluetooth off after Google Home setup. Use the latest FanBridge, which keeps it on |
 | `TX … FAILED (rc=…)` | Bluetooth not ready – reboot; report the `rc` number |
 | `Guru Meditation Error` / reboot loop | Please open an issue with the full backtrace and the `ELF file SHA256` line |
