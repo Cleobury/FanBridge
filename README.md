@@ -27,7 +27,7 @@ The Philips Bliss fan ceiling light (for example [8720169279087](https://www.lig
 | Brightness / colour temperature | implemented; depends on your fan model |
 | Pairing a new random ID, "Learn" button, LampSmart Pro variants | implemented from the protocol; less tested |
 | Tuiss blinds (web page + Google Home) | ✅ verified |
-| PCs (Wake-on-LAN + ping status) | **new, not yet tested on hardware** |
+| PCs (Wake-on-LAN + ping status) | ✅ verified |
 
 ---
 
