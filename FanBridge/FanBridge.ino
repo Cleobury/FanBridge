@@ -17,15 +17,12 @@
 #define BLIND_REFRESH_MIN 30    // re-read blind positions this often (0 = only at boot / on request)
 #define PC_PING_SEC 15          // ping each PC this often to see whether it's awake
 #define PC_WAKE_SEC 180         // after a magic packet, wait this long for the PC to answer before giving up
-#define PSRAM_MALLOC_ABOVE 1024 // allocations bigger than this go to PSRAM, keeping internal RAM for Wi-Fi/Bluetooth
-                                // (core default is 16 KB, which leaves PSRAM almost unused). Crashes? Try 4096.
 
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include "esp_netif.h"
-#include "esp_heap_caps.h"
 #include "fanlamp.h"
 #include "tuiss.h"
 #include "pc.h"
@@ -614,6 +611,12 @@ static void handleState() {
 #endif
   j += "},\"ip\":" + jsonStr(ipString().c_str());
   j += ",\"selftest\":" + String(selfTestOk ? "true" : "false");
+  char sys[200];
+  snprintf(sys, sizeof(sys),
+           ",\"core\":\"%d.%d.%d\",\"built\":\"" __DATE__ " " __TIME__ "\",\"heap\":%u,\"heapMin\":%u,\"psram\":%u,\"ble\":%s",
+           ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH, ESP.getFreeHeap(), ESP.getMinFreeHeap(),
+           ESP.getFreePsram(), ble_hs_synced() ? "true" : "false");
+  j += sys;
   j += ",\"rebootNeeded\":" + String(rebootNeeded ? "true" : "false");
   j += ",\"learning\":" + String(isLearning() ? "true" : "false");
   j += ",\"mcold\":" + String(MIREDS_COLD) + ",\"mwarm\":" + String(MIREDS_WARM);
@@ -916,7 +919,6 @@ static void handleButton() {  // BOOT: short press = toggle the first fan's ligh
 }
 
 void setup() {
-  if (ESP.getPsramSize()) heap_caps_malloc_extmem_enable(PSRAM_MALLOC_ABOVE);  // before Matter / BLE allocate
   Serial.begin(115200);
   delay(1500);
   pinMode(BOOT_PIN, INPUT_PULLUP);
