@@ -317,9 +317,9 @@ static int written(uint16_t, const struct ble_gatt_error *err, struct ble_gatt_a
   return 0;
 }
 
-inline int writeChr(uint16_t handle, const uint8_t *data, int len) {
+inline int writeChr(uint16_t handle, const uint8_t *data, int len, uint32_t timeoutMs = 3000) {
   drain();
-  return await(ble_gattc_write_flat(conn, handle, data, len, written, NULL), 3000);
+  return await(ble_gattc_write_flat(conn, handle, data, len, written, NULL), timeoutMs);
 }
 
 inline void disconnect() {
@@ -443,9 +443,14 @@ inline bool session(int dev, const uint8_t mac[6], const Cmd *cmds, int numCmds,
     }
     uint8_t buf[16];
     int n = buildTimestamp(buf);  // 0 if FanBridge doesn't know the time: leave the blind's clock alone
-    if (n && (rc = writeChr(wrHandle, buf, n))) {
-      snprintf(r.msg, sizeof(r.msg), "Timestamp failed (%d)", rc);
-      break;
+    int timeRc = 0;
+    if (n && (rc = writeChr(wrHandle, buf, n, 6000))) {  // a blind can be slow to accept a clock change
+      // Best effort: the command matters more than the clock, so carry on while the link is up.
+      if (conn == BLE_HS_CONN_HANDLE_NONE) {
+        snprintf(r.msg, sizeof(r.msg), "Timestamp failed (%d), disconnected", rc);
+        break;
+      }
+      timeRc = rc;
     }
 
     // 5. commands, each followed by a wait for the blind's notifications
@@ -475,6 +480,7 @@ inline bool session(int dev, const uint8_t mac[6], const Cmd *cmds, int numCmds,
       }
       (void)wantReply;
     }
+    if (ok && timeRc) snprintf(r.msg, sizeof(r.msg), "OK, but setting its clock failed (%d)", timeRc);
   } while (false);
 
   disconnect();
