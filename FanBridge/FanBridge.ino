@@ -27,6 +27,8 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_wifi.h"
 #include "fanlamp.h"
 #include "tuiss.h"
 #include "pc.h"
@@ -276,6 +278,26 @@ static void onBlindResult(const tuiss::Result &r) {  // runs on the blind worker
 static void refreshAllBlinds() {
   for (int i = 0; i < numDevs; i++)
     if (isBlind(i)) blindRequest(i, tuiss::W_REFRESH);
+}
+
+// ---------------- Wi-Fi diagnostics ----------------
+// Logs why Wi-Fi dropped or couldn't connect (Matter only prints "not connected").
+static void onWifiDisconnected(void *, esp_event_base_t, int32_t, void *data) {
+  auto *e = (wifi_event_sta_disconnected_t *)data;
+  static uint32_t last = 0;
+  static uint8_t lastReason = 0;
+  if (e->reason == lastReason && millis() - last < 30000) return;  // don't flood the log while it retries
+  last = millis();
+  lastReason = e->reason;
+  const char *why = e->reason == WIFI_REASON_NO_AP_FOUND               ? "router not found (out of range? 2.4 GHz off?)"
+                    : e->reason == WIFI_REASON_AUTH_FAIL                ? "authentication failed (password changed?)"
+                    : e->reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT   ? "handshake timed out (password or weak signal)"
+                    : e->reason == WIFI_REASON_HANDSHAKE_TIMEOUT        ? "handshake timed out (password or weak signal)"
+                    : e->reason == WIFI_REASON_BEACON_TIMEOUT           ? "lost the router's signal"
+                    : e->reason == WIFI_REASON_ASSOC_LEAVE              ? "left the network"
+                    : e->reason == WIFI_REASON_CONNECTION_FAIL          ? "connection failed"
+                                                                        : "see ESP-IDF wifi_err_reason_t";
+  Serial.printf("Wi-Fi disconnected from \"%.32s\" (RSSI %d): reason %u, %s\r\n", (const char *)e->ssid, e->rssi, e->reason, why);
 }
 
 // ---------------- PCs (Wake-on-LAN) ----------------
@@ -951,6 +973,7 @@ void setup() {
   WiFi.begin();  // uses saved credentials, if any
 #endif
   configTzTime(TIME_ZONE, NTP_SERVER, "time.google.com");  // after the network stack is up; syncs once Wi-Fi connects
+  esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, onWifiDisconnected, NULL);
   tuiss::begin(gapEvent, bleReady, onBlindResult);
   setupWeb();
 }
