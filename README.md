@@ -181,6 +181,7 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | `BURST_MS` | `800` | How long each command is broadcast |
 | `LEARN_MS` | `20000` | How long Learn listens |
 | `BLIND_REFRESH_MIN` | `30` | Re-read blind positions this often (minutes, 0 = off) |
+| `TIME_ZONE` | UK (`GMT0BST,M3.5.0/1,M10.5.0`) | Your time zone. FanBridge gets the time from the internet and sets each blind's clock when it connects, and blinds run their own open/close schedules from that clock |
 | `PC_PING_SEC` | `15` | Ping each PC this often to see whether it's on |
 | `PC_WAKE_SEC` | `180` | After a magic packet, how long to wait for the PC to answer |
 
@@ -206,6 +207,7 @@ Each blind card has an **Open %** slider (Tuiss and the web page count percent *
 | `TX … sent` but the fan does nothing | Move the XIAO closer; check the device's ID/packet type (use Learn); try **Pair**; confirm with nRF Connect that FanBridge's packets appear |
 | Blind card shows `Blind not found - out of range?` | Check the blind ID against the label; move the XIAO closer; press **Listen 20 s** to see whether the blind appears at all. Some blinds sleep – moving it with its own remote wakes it |
 | Blind shows `Connect failed` / `Subscribe failed` | Usually range; try again. Make sure the Tuiss app isn't connected to the blind at the same moment |
+| Blinds' own schedules (e.g. close at night, open in the morning) stop running | Their clocks are wrong. Check the web page's System card shows the right **Clock**; FanBridge only sets a blind's clock once it has the internet time (older versions wrote the firmware's build time, which broke schedules). Press **Refresh** on each blind to correct it now |
 | PC card says `Didn't wake - check its Wake-on-LAN settings` | Check the MAC is the **wired** adapter's; check the BIOS and adapter settings above; try waking from sleep first (simpler than from shutdown) |
 | PC is on but the card says `Off or asleep` | Ping is blocked by the PC's firewall: run the `New-NetFirewallRule` command above, and check the IP (`ipconfig`). A phone WoL app showing it as on doesn't prove ping works |
 | Fans and blinds stopped working after updating the ESP32 core, but Google Home and Wake-on-LAN still work (no `TX` or `Blind` lines; `WARNING: Bluetooth is not running`) | Core 3.3.12+ turns Bluetooth off after Google Home setup. Use the latest FanBridge, which keeps it on |

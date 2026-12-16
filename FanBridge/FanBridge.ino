@@ -15,6 +15,10 @@
 #define BURST_MS 800            // how long each fan command is broadcast
 #define LEARN_MS 20000          // how long "Learn" listens
 #define BLIND_REFRESH_MIN 30    // re-read blind positions this often (0 = only at boot / on request)
+// Local time zone (POSIX TZ string): blinds run their open/close schedules from the time FanBridge gives them.
+// UK: "GMT0BST,M3.5.0/1,M10.5.0". Central Europe: "CET-1CEST,M3.5.0,M10.5.0/3". US Eastern: "EST5EDT,M3.2.0,M11.1.0".
+#define TIME_ZONE "GMT0BST,M3.5.0/1,M10.5.0"
+#define NTP_SERVER "pool.ntp.org"
 #define PC_PING_SEC 15          // ping each PC this often to see whether it's awake
 #define PC_WAKE_SEC 180         // after a magic packet, wait this long for the PC to answer before giving up
 
@@ -613,11 +617,19 @@ static void handleState() {
 #endif
   j += "},\"ip\":" + jsonStr(ipString().c_str());
   j += ",\"selftest\":" + String(selfTestOk ? "true" : "false");
-  char sys[200];
+  char clock[24] = "";
+  if (tuiss::clockSet()) {
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M %Z", &t);
+  }
+  char sys[240];
   snprintf(sys, sizeof(sys),
-           ",\"core\":\"%d.%d.%d\",\"built\":\"" __DATE__ " " __TIME__ "\",\"heap\":%u,\"heapMin\":%u,\"psram\":%u,\"ble\":%s",
+           ",\"core\":\"%d.%d.%d\",\"built\":\"" __DATE__ " " __TIME__ "\",\"heap\":%u,\"heapMin\":%u,\"psram\":%u,\"ble\":%s,"
+           "\"clock\":\"%s\"",
            ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH, ESP.getFreeHeap(), ESP.getMinFreeHeap(),
-           ESP.getFreePsram(), ble_hs_synced() ? "true" : "false");
+           ESP.getFreePsram(), ble_hs_synced() ? "true" : "false", clock);
   j += sys;
   j += ",\"rebootNeeded\":" + String(rebootNeeded ? "true" : "false");
   j += ",\"learning\":" + String(isLearning() ? "true" : "false");
@@ -938,6 +950,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.begin();  // uses saved credentials, if any
 #endif
+  configTzTime(TIME_ZONE, NTP_SERVER, "time.google.com");  // after the network stack is up; syncs once Wi-Fi connects
   tuiss::begin(gapEvent, bleReady, onBlindResult);
   setupWeb();
 }
@@ -967,8 +980,19 @@ void loop() {
 #endif
   }
 
-  // read every blind's position once the radio is free, then periodically
-  bool ready = bleReady();
+  // read every blind's position once the radio is free and the clock is set (each connection also sets the
+  // blind's clock, which its schedules use), then periodically. Without internet time, go ahead after 2 min
+  // and leave the blinds' clocks alone.
+  bool ready = bleReady() && (tuiss::clockSet() || millis() > 120000);
+  static bool clockLogged = false;
+  if (!clockLogged && tuiss::clockSet()) {
+    clockLogged = true;
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    Serial.printf("Clock set from the internet: %04d-%02d-%02d %02d:%02d:%02d\r\n", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                  t.tm_hour, t.tm_min, t.tm_sec);
+  }
   if (ready && !wasReady) {
     refreshAllBlinds();
     lastBlindRefresh = millis();

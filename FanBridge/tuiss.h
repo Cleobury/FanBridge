@@ -53,25 +53,16 @@ inline int buildCommand(Cmd c, uint8_t openPct, uint8_t *out) {
   return 7;
 }
 
-inline int monthIndex(const char *m) {
-  static const char *names = "JanFebMarAprMayJunJulAugSepOctNovDec";
-  for (int i = 0; i < 12; i++)
-    if (!strncmp(m, names + i * 3, 3)) return i + 1;
-  return 1;
-}
+// True once FanBridge's clock has been set from the internet (NTP).
+inline bool clockSet() { return time(nullptr) > 1700000000; }
 
-// ff78ea41 0200 YY MM DD hh mm ss. Uses the clock if it has been set, otherwise the build time
-// (TuissESP does the same; the blind only uses it for its own schedules).
+// ff78ea41 0200 YY MM DD hh mm ss, local time. The blind sets its own clock from this and runs its open/close
+// schedules from it, so a wrong time breaks them. Returns 0 (send nothing) until the clock is set from NTP.
 inline int buildTimestamp(uint8_t *out) {
-  int y, mo, d, h, mi, s;
   time_t now = time(nullptr);
   struct tm t;
-  if (now > 1700000000 && localtime_r(&now, &t)) {
-    y = t.tm_year + 1900, mo = t.tm_mon + 1, d = t.tm_mday, h = t.tm_hour, mi = t.tm_min, s = t.tm_sec;
-  } else {
-    const char *date = __DATE__, *tm_ = __TIME__;
-    mo = monthIndex(date), d = atoi(date + 4), y = atoi(date + 7), h = atoi(tm_), mi = atoi(tm_ + 3), s = atoi(tm_ + 6);
-  }
+  if (!clockSet() || !localtime_r(&now, &t)) return 0;
+  int y = t.tm_year + 1900, mo = t.tm_mon + 1, d = t.tm_mday, h = t.tm_hour, mi = t.tm_min, s = t.tm_sec;
   const uint8_t f[12] = {0xFF, 0x78, 0xEA, 0x41, 0x02, 0x00, (uint8_t)constrain(y - 2000, 0, 255), (uint8_t)mo,
                          (uint8_t)d, (uint8_t)h, (uint8_t)mi, (uint8_t)s};
   memcpy(out, f, 12);
@@ -451,8 +442,8 @@ inline bool session(int dev, const uint8_t mac[6], const Cmd *cmds, int numCmds,
       break;
     }
     uint8_t buf[16];
-    int n = buildTimestamp(buf);
-    if ((rc = writeChr(wrHandle, buf, n))) {
+    int n = buildTimestamp(buf);  // 0 if FanBridge doesn't know the time: leave the blind's clock alone
+    if (n && (rc = writeChr(wrHandle, buf, n))) {
       snprintf(r.msg, sizeof(r.msg), "Timestamp failed (%d)", rc);
       break;
     }
