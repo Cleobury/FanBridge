@@ -56,6 +56,11 @@ inline int buildCommand(Cmd c, uint8_t openPct, uint8_t *out) {
 // True once FanBridge's clock has been set from the internet (NTP).
 inline bool clockSet() { return time(nullptr) > 1700000000; }
 
+// Whether to send the timestamp frame on each connection (BLIND_SET_CLOCK). Off by default: the Tuiss app
+// syncs the blinds' clocks itself, and blinds were seen jogging up and down when FanBridge sent it.
+static bool sendClock_ = false;
+inline void setSendClock(bool on) { sendClock_ = on; }
+
 // ff78ea41 0200 YY MM DD hh mm ss, local time. The blind sets its own clock from this and runs its open/close
 // schedules from it, so a wrong time breaks them. Returns 0 (send nothing) until the clock is set from NTP.
 inline int buildTimestamp(uint8_t *out) {
@@ -442,7 +447,7 @@ inline bool session(int dev, const uint8_t mac[6], const Cmd *cmds, int numCmds,
       break;
     }
     uint8_t buf[16];
-    int n = buildTimestamp(buf);  // 0 if FanBridge doesn't know the time: leave the blind's clock alone
+    int n = sendClock_ ? buildTimestamp(buf) : 0;  // 0: leave the blind's clock alone
     int timeRc = 0;
     if (n && (rc = writeChr(wrHandle, buf, n, 6000))) {  // a blind can be slow to accept a clock change
       // Best effort: the command matters more than the clock, so carry on while the link is up.

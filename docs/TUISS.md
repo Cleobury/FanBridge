@@ -17,7 +17,7 @@ The blind advertises with its **model name** (e.g. `TS5001`, in the scan respons
    - notify: `00010304-0405-0607-0809-0a0b0c0d1910`
 4. Enable notifications (write `01 00` to the notify characteristic's CCCD).
 5. Write the **keepalive**: `FF 03 03 03 03 78 78 78 78 78 78`
-6. Write a **timestamp**: `FF 78 EA 41 02 00 YY MM DD hh mm ss` (YY = year − 2000), in local time. The blind sets its clock from this and runs its own open/close schedules from that clock, so it must be the real time: FanBridge skips this step until it has the time from NTP.
+6. *(Optional, off by default in FanBridge)* Write a **timestamp**: `FF 78 EA 41 02 00 YY MM DD hh mm ss` (YY = year − 2000), in local time. This sets the blind's clock, which its own schedules run from. On a TS2600 it was seen to make the blind jog up and down, and the Tuiss app syncs the clock itself, so FanBridge only sends it with `BLIND_SET_CLOCK 1` (and then only once it has NTP time). Commands work without it.
 7. Write the **command** (below), with response.
 8. Wait up to 3.5 s for notifications, then disconnect.
 

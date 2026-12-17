@@ -14,7 +14,10 @@
 #define MIREDS_WARM 370         // warmest white (2700K)
 #define BURST_MS 800            // how long each fan command is broadcast
 #define LEARN_MS 20000          // how long "Learn" listens
-#define BLIND_REFRESH_MIN 30    // re-read blind positions this often (0 = only at boot / on request)
+#define BLIND_REFRESH_MIN 0     // re-read blind positions this often in minutes (0 = only at boot / on request).
+                                // Each read is a Bluetooth connection, which costs blind battery.
+#define BLIND_SET_CLOCK 0       // 1 = set each blind's clock on every connection. Off: the Tuiss app keeps the
+                                // blinds' clocks and schedules synced, and this write made blinds jog up and down.
 // Local time zone (POSIX TZ string): blinds run their open/close schedules from the time FanBridge gives them.
 // UK: "GMT0BST,M3.5.0/1,M10.5.0". Central Europe: "CET-1CEST,M3.5.0,M10.5.0/3". US Eastern: "EST5EDT,M3.2.0,M11.1.0".
 #define TIME_ZONE "GMT0BST,M3.5.0/1,M10.5.0"
@@ -974,6 +977,7 @@ void setup() {
 #endif
   configTzTime(TIME_ZONE, NTP_SERVER, "time.google.com");  // after the network stack is up; syncs once Wi-Fi connects
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, onWifiDisconnected, NULL);
+  tuiss::setSendClock(BLIND_SET_CLOCK);
   tuiss::begin(gapEvent, bleReady, onBlindResult);
   setupWeb();
 }
@@ -1006,7 +1010,7 @@ void loop() {
   // read every blind's position once the radio is free and the clock is set (each connection also sets the
   // blind's clock, which its schedules use), then periodically. Without internet time, go ahead after 2 min
   // and leave the blinds' clocks alone.
-  bool ready = bleReady() && (tuiss::clockSet() || millis() > 120000);
+  bool ready = bleReady() && (!BLIND_SET_CLOCK || tuiss::clockSet() || millis() > 120000);
   static bool clockLogged = false;
   if (!clockLogged && tuiss::clockSet()) {
     clockLogged = true;
