@@ -373,6 +373,35 @@ MatterOnOffLight onoffLights[MAX_DEVICES];
 MatterWindowCovering covers[MAX_DEVICES];
 MatterOnOffPlugin plugs[MAX_DEVICES];  // PCs: Google Home shows them as a plug / switch
 
+// Google Home's "turn off" when it already thinks the light is off (or "on" when on) is a command that
+// changes nothing, so Matter never calls onChangeOnOff and the fan would never hear it. That happens
+// whenever the light was switched with its remote. These hooks see every On/Off command as it arrives,
+// before Matter decides it's a no-op, and send it to the fan anyway in that case.
+static uint16_t lightEp[MAX_DEVICES];  // light endpoint per device (0 = none)
+
+static esp_err_t onLightCommand(const chip::app::ConcreteCommandPath &path, chip::TLV::TLVReader &, void *) {
+  bool on = path.mCommandId == chip::app::Clusters::OnOff::Commands::On::Id;
+  for (int i = 0; i < bootCount; i++) {
+    if (lightEp[i] != path.mEndpointId) continue;
+    // Changes are handled by onChangeOnOff as usual; only resend when Matter would ignore it.
+    if (st[i].on == on && matterLive(i, on ? "light (already on here, sending anyway)" : "light (already off here, sending anyway)", on))
+      qLight(i, on);
+    break;
+  }
+  return ESP_OK;  // let Matter carry on with its normal handling
+}
+
+static void hookLightCommands(int i, uint16_t ep) {
+  lightEp[i] = ep;
+  esp_matter::cluster_t *cl = esp_matter::cluster::get(ep, chip::app::Clusters::OnOff::Id);
+  if (!cl) return;
+  const uint32_t ids[2] = {chip::app::Clusters::OnOff::Commands::Off::Id, chip::app::Clusters::OnOff::Commands::On::Id};
+  for (uint32_t id : ids) {
+    esp_matter::command_t *c = esp_matter::command::get(cl, id, esp_matter::COMMAND_FLAG_ACCEPTED);
+    if (c) esp_matter::command::set_user_callback(c, onLightCommand);
+  }
+}
+
 // Update a fan attribute for Google without running any attribute callbacks.
 static void reportFanAttr(int i, uint32_t attr, uint8_t v) {
   uint16_t ep = fans[i].getEndPointId();
@@ -473,6 +502,7 @@ static void setupMatter() {
         if (matterLive(i, "colour temp (mireds)", m) && st[i].on) qCt(i);
         return true;
       });
+      hookLightCommands(i, L.getEndPointId());
     } else if (f & F_LIGHT) {
       onoffLights[i].begin(false);
       onoffLights[i].onChangeOnOff([i](bool on) {
@@ -480,6 +510,7 @@ static void setupMatter() {
         if (matterLive(i, "light", on)) qLight(i, on);
         return true;
       });
+      hookLightCommands(i, onoffLights[i].getEndPointId());
     }
     if (f & F_FAN) {
       fans[i].dev = i;
